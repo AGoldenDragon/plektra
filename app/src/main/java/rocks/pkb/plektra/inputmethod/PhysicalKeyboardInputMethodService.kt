@@ -65,6 +65,9 @@ import rocks.pkb.plektra.inputmethod.subtype.AdditionalSubtypeUtils.localeString
 import rocks.pkb.plektra.inputmethod.subtype.AdditionalSubtypeUtils.setAdditionalInputMethodSubtypesCompat
 import rocks.pkb.plektra.inputmethod.telex.VietnameseTelexProcessor
 import rocks.pkb.plektra.inputmethod.trackpad.TrackpadEventDeviceResolver
+import rocks.pkb.plektra.inputmethod.trackpad.TrackpadCursorDelta
+import rocks.pkb.plektra.inputmethod.trackpad.TrackpadCursorNavigationConfig
+import rocks.pkb.plektra.inputmethod.trackpad.TrackpadCursorNavigator
 import rocks.pkb.plektra.inputmethod.trackpad.TrackpadGestureDetector
 import rocks.pkb.plektra.inputmethod.trackpad.TrackpadAxisRange
 import rocks.pkb.plektra.inputmethod.trackpad.TrackpadCoordinateMapper
@@ -349,6 +352,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     private var nativeTrackpadLastY: Float = 0f
     private var nativeTrackpadLastEventTimeUptimeMs: Long = 0L
     private var nativeTrackpadGestureHandled: Boolean = false
+    private val trackpadCursorNavigator = TrackpadCursorNavigator()
     private var nativeTrackpadGestureAtMs: Long = 0L
     private var trackpadDecorMotionView: View? = null
 
@@ -3069,6 +3073,23 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         return TrackpadGestureDetector(
             isEnabled = { shouldStartShizukuTrackpadDetector() },
             onSwipeUp = { third -> acceptSuggestionAtIndex(third) },
+            onCursorMove = { dx, dy, gestureElapsedMs ->
+                if (!isTrackpadCursorNavigationActiveNow()) {
+                    false
+                } else {
+                    val delta = trackpadCursorNavigator.onMove(
+                        dx = dx,
+                        dy = dy,
+                        gestureElapsedMs = gestureElapsedMs,
+                        config = buildTrackpadCursorNavigationConfig()
+                    )
+                    if (delta != null && !delta.isEmpty) {
+                        uiHandler.post { applyTrackpadCursorDelta(delta) }
+                    }
+                    delta != null
+                }
+            },
+            onCursorGestureEnd = { trackpadCursorNavigator.reset() },
             scope = trackpadScope,
             swipeUpThreshold = swipeThreshold,
             eventDeviceSelection = eventDeviceSelection,
@@ -6241,6 +6262,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                     x = event.x,
                     y = event.y,
                     xRange = xRange,
+                    yRange = nativeImeTrackpadAxisRange(event, MotionEvent.AXIS_Y),
                     origin = origin,
                     actionName = motionActionName(event.actionMasked),
                     deviceId = event.deviceId,
@@ -6268,6 +6290,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 nativeTrackpadLastY = event.y
                 nativeTrackpadLastEventTimeUptimeMs = event.eventTime
                 nativeTrackpadGestureHandled = false
+                trackpadCursorNavigator.reset()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -6275,12 +6298,21 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                     x = event.x,
                     y = event.y,
                     xRange = nativeImeTrackpadAxisRange(event, MotionEvent.AXIS_X),
+                    yRange = nativeImeTrackpadAxisRange(event, MotionEvent.AXIS_Y),
                     origin = origin,
                     actionName = motionActionName(event.actionMasked),
                     deviceId = event.deviceId,
                     source = event.source,
                     eventTimeUptimeMs = event.eventTime
                 ).also { nativeTrackpadGestureStart = it }
+                nativeTrackpadGestureStart?.let { start ->
+                    handleNativeImeTrackpadCursorMove(
+                        deltaX = event.x - nativeTrackpadLastX,
+                        deltaY = event.y - nativeTrackpadLastY,
+                        gestureStartUptimeMs = start.eventTimeUptimeMs,
+                        eventTimeUptimeMs = event.eventTime
+                    )
+                }
                 for (index in 0 until event.historySize) {
                     val historicalX = event.getHistoricalX(0, index)
                     val historicalY = event.getHistoricalY(0, index)
@@ -6307,12 +6339,14 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 nativeTrackpadGestureStart = null
                 nativeTrackpadGestureHandled = false
                 nativeTrackpadLastEventTimeUptimeMs = 0L
+                trackpadCursorNavigator.reset()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 nativeTrackpadGestureStart = null
                 nativeTrackpadGestureHandled = false
                 nativeTrackpadLastEventTimeUptimeMs = 0L
+                trackpadCursorNavigator.reset()
                 return true
             }
             else -> return false
@@ -6465,6 +6499,112 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
 
     private fun nativeImeTrackpadDeleteSwipeThreshold(): Float {
         return SettingsManager.getTrackpadDeleteSwipeThreshold(this)
+    }
+
+    private fun isCtrlHeldNow(): Boolean {
+        return ctrlPressed ||
+            ctrlPhysicallyPressed ||
+            ctrlLatchActive ||
+            ctrlOneShot ||
+            ctrlLatchFromNavMode
+    }
+
+    private fun isShiftHeldNow(): Boolean {
+        // Auto-capitalization arms a one-shot Shift so the next letter is uppercase; that is not
+        // the user holding Shift, so it must not turn trackpad cursor navigation into selection.
+        val shiftOneShotHeld = shiftOneShot && !modifierStateController.shiftOneShotAutomatic
+        return shiftPressed || shiftPhysicallyPressed || shiftOneShotHeld
+    }
+
+    private fun isTrackpadCursorNavigationActiveNow(): Boolean {
+        if (!SettingsManager.getTrackpadGesturesEnabled(this)) return false
+        if (!SettingsManager.getTrackpadCursorNavigationEnabled(this)) return false
+        if (SettingsManager.getTrackpadCursorActivation(this) !=
+            SettingsManager.TRACKPAD_CURSOR_ACTIVATION_MODIFIER
+        ) {
+            return true
+        }
+        return if (SettingsManager.getTrackpadCursorModifier(this) ==
+            SettingsManager.TRACKPAD_CURSOR_MODIFIER_ALT
+        ) {
+            altPressed || altPhysicallyPressed || altOneShot || altLatchActive
+        } else {
+            isCtrlHeldNow()
+        }
+    }
+
+    private fun buildTrackpadCursorNavigationConfig(): TrackpadCursorNavigationConfig {
+        return TrackpadCursorNavigationConfig(
+            charactersPerFullSwipe = SettingsManager.getTrackpadCursorCharactersPerSwipe(this),
+            linesPerFullSwipe = SettingsManager.getTrackpadCursorLinesPerSwipe(this),
+            acceleration = SettingsManager.getTrackpadCursorAcceleration(this),
+            invertHorizontal = SettingsManager.getTrackpadCursorInvertHorizontal(this),
+            invertVertical = SettingsManager.getTrackpadCursorInvertVertical(this),
+            wordModifierEnabled = SettingsManager.getTrackpadCursorWordModifier(this),
+            selectionModifierEnabled = SettingsManager.getTrackpadCursorSelectionModifier(this),
+            ctrlActive = isCtrlHeldNow(),
+            shiftActive = isShiftHeldNow()
+        )
+    }
+
+    private fun applyTrackpadCursorDelta(delta: TrackpadCursorDelta): Boolean {
+        if (!isTrackpadCursorNavigationActiveNow()) return false
+        val inputConnection = currentInputConnection ?: return false
+        val unit = if (delta.wordMode) CursorMoveUnit.WORD else CursorMoveUnit.CHARACTER
+        var handled = false
+        if (delta.horizontalSteps != 0) {
+            val direction = if (delta.horizontalSteps < 0) {
+                CursorMoveDirection.LEFT
+            } else {
+                CursorMoveDirection.RIGHT
+            }
+            handled = TextSelectionHelper.moveCursor(
+                inputConnection = inputConnection,
+                direction = direction,
+                unit = unit,
+                steps = kotlin.math.abs(delta.horizontalSteps),
+                extendSelection = delta.selectionMode
+            ) || handled
+        }
+        if (delta.verticalSteps != 0) {
+            val direction = if (delta.verticalSteps < 0) {
+                CursorMoveDirection.UP
+            } else {
+                CursorMoveDirection.DOWN
+            }
+            handled = TextSelectionHelper.moveCursor(
+                inputConnection = inputConnection,
+                direction = direction,
+                unit = CursorMoveUnit.LINE,
+                steps = kotlin.math.abs(delta.verticalSteps),
+                extendSelection = delta.selectionMode
+            ) || handled
+        }
+        return handled
+    }
+
+    private fun handleNativeImeTrackpadCursorMove(
+        deltaX: Float,
+        deltaY: Float,
+        gestureStartUptimeMs: Long,
+        eventTimeUptimeMs: Long
+    ) {
+        if (!isTrackpadCursorNavigationActiveNow()) return
+        val start = nativeTrackpadGestureStart ?: return
+        val xSpan = start.xRange.span
+        val ySpan = start.yRange.span
+        if (xSpan <= 0f || ySpan <= 0f) return
+        val elapsedMs = (eventTimeUptimeMs - gestureStartUptimeMs).coerceAtLeast(0L)
+        val delta = trackpadCursorNavigator.onMove(
+            dx = deltaX / xSpan,
+            dy = deltaY / ySpan,
+            gestureElapsedMs = elapsedMs,
+            config = buildTrackpadCursorNavigationConfig()
+        ) ?: return
+        // The gesture belongs to cursor navigation now, so the swipe-up/delete candidate must not fire.
+        nativeTrackpadGestureHandled = true
+        if (delta.isEmpty) return
+        applyTrackpadCursorDelta(delta)
     }
 
     private fun nativeImeTrackpadAxisRange(event: MotionEvent, axis: Int): TrackpadAxisRange {
@@ -6674,6 +6814,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         val x: Float,
         val y: Float,
         val xRange: TrackpadAxisRange,
+        val yRange: TrackpadAxisRange,
         val origin: String,
         val actionName: String,
         val deviceId: Int,

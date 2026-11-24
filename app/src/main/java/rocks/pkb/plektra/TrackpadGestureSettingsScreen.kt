@@ -55,6 +55,7 @@ fun TrackpadGestureSettingsScreen(
     }
     var showTutorialDialog by remember { mutableStateOf(false) }
     var showSensitivitySettings by remember { mutableStateOf(settingsChild(context, "trackpad") == "sensitivity") }
+    var showCursorNavigationSettings by remember { mutableStateOf(settingsChild(context, "trackpad") == "cursor") }
     var shizukuStatus by remember { mutableStateOf(ShizukuStatus.NotConnected) }
     var trackpadProvider by remember { mutableStateOf(SettingsManager.getTrackpadProvider(context)) }
     var providerMenuExpanded by remember { mutableStateOf(false) }
@@ -88,7 +89,27 @@ fun TrackpadGestureSettingsScreen(
             SettingLinkIds.TRACKPAD_PROVIDER,
             SettingLinkIds.TRACKPAD_SHIZUKU_DEVICE,
             SettingLinkIds.TRACKPAD_SENSITIVITY,
-            SettingLinkIds.TRACKPAD_DEBUG -> showSensitivitySettings = false
+            SettingLinkIds.TRACKPAD_CURSOR_NAVIGATION -> {
+                showSensitivitySettings = false
+                showCursorNavigationSettings = true
+            }
+            SettingLinkIds.TRACKPAD_CURSOR_NAVIGATION_ENABLED,
+            SettingLinkIds.TRACKPAD_CURSOR_ACTIVATION,
+            SettingLinkIds.TRACKPAD_CURSOR_MODIFIER,
+            SettingLinkIds.TRACKPAD_CURSOR_HORIZONTAL_SENSITIVITY,
+            SettingLinkIds.TRACKPAD_CURSOR_VERTICAL_SENSITIVITY,
+            SettingLinkIds.TRACKPAD_CURSOR_ACCELERATION,
+            SettingLinkIds.TRACKPAD_CURSOR_INVERT_HORIZONTAL,
+            SettingLinkIds.TRACKPAD_CURSOR_INVERT_VERTICAL,
+            SettingLinkIds.TRACKPAD_CURSOR_WORD_MODIFIER,
+            SettingLinkIds.TRACKPAD_CURSOR_SELECTION_MODIFIER -> {
+                showSensitivitySettings = false
+                showCursorNavigationSettings = true
+            }
+            SettingLinkIds.TRACKPAD_DEBUG -> {
+                showSensitivitySettings = false
+                showCursorNavigationSettings = false
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -130,10 +151,14 @@ fun TrackpadGestureSettingsScreen(
                 ) {
                     IconButton(
                         onClick = {
-                            if (showSensitivitySettings) {
-                                context.settingsActivity().finish()
-                            } else {
-                                onBack()
+                            when {
+                                showCursorNavigationSettings -> {
+                                    context.settingsActivity().finish()
+                                }
+                                showSensitivitySettings -> {
+                                    context.settingsActivity().finish()
+                                }
+                                else -> onBack()
                             }
                         }
                     ) {
@@ -144,10 +169,10 @@ fun TrackpadGestureSettingsScreen(
                     }
                     Text(
                         text = stringResource(
-                            if (showSensitivitySettings) {
-                                R.string.trackpad_sensitivity_title
-                            } else {
-                                R.string.trackpad_gestures_title
+                            when {
+                                showCursorNavigationSettings -> R.string.trackpad_cursor_navigation_title
+                                showSensitivitySettings -> R.string.trackpad_sensitivity_title
+                                else -> R.string.trackpad_gestures_title
                             }
                         ),
                         style = MaterialTheme.typography.headlineSmall,
@@ -164,6 +189,11 @@ fun TrackpadGestureSettingsScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
         ) {
+            if (showCursorNavigationSettings) {
+                TrackpadCursorNavigationSettings()
+                return@Column
+            }
+
             if (showSensitivitySettings) {
                 TrackpadSensitivitySettings(
                     suggestionSwipeThreshold = suggestionSwipeThreshold,
@@ -639,6 +669,50 @@ fun TrackpadGestureSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(72.dp)
+                    .settingRow(SettingLinkIds.TRACKPAD_CURSOR_NAVIGATION) {
+                        openSettingsChild(context, "trackpad", "cursor")
+                        showCursorNavigationSettings = true
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.trackpad_cursor_navigation_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = stringResource(R.string.trackpad_cursor_navigation_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(72.dp)
                     .settingRow(SettingLinkIds.TRACKPAD_DEBUG) {
                         context.startActivity(Intent(context, TrackpadDebugActivity::class.java))
                     }
@@ -777,6 +851,290 @@ fun TrackpadGestureSettingsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackpadCursorNavigationSettings() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(SettingsManager.getTrackpadCursorNavigationEnabled(context)) }
+    var activation by remember { mutableStateOf(SettingsManager.getTrackpadCursorActivation(context)) }
+    var modifier by remember { mutableStateOf(SettingsManager.getTrackpadCursorModifier(context)) }
+    var charactersPerSwipe by remember {
+        mutableStateOf(SettingsManager.getTrackpadCursorCharactersPerSwipe(context))
+    }
+    var linesPerSwipe by remember {
+        mutableStateOf(SettingsManager.getTrackpadCursorLinesPerSwipe(context))
+    }
+    var acceleration by remember { mutableStateOf(SettingsManager.getTrackpadCursorAcceleration(context)) }
+    var invertHorizontal by remember {
+        mutableStateOf(SettingsManager.getTrackpadCursorInvertHorizontal(context))
+    }
+    var invertVertical by remember {
+        mutableStateOf(SettingsManager.getTrackpadCursorInvertVertical(context))
+    }
+    var wordModifier by remember { mutableStateOf(SettingsManager.getTrackpadCursorWordModifier(context)) }
+    var selectionModifier by remember {
+        mutableStateOf(SettingsManager.getTrackpadCursorSelectionModifier(context))
+    }
+    var activationMenuExpanded by remember { mutableStateOf(false) }
+    var modifierMenuExpanded by remember { mutableStateOf(false) }
+
+    val activationOptions = listOf(
+        SettingsManager.TRACKPAD_CURSOR_ACTIVATION_ALWAYS to
+            stringResource(R.string.trackpad_cursor_activation_always),
+        SettingsManager.TRACKPAD_CURSOR_ACTIVATION_MODIFIER to
+            stringResource(R.string.trackpad_cursor_activation_modifier)
+    )
+    val modifierOptions = listOf(
+        SettingsManager.TRACKPAD_CURSOR_MODIFIER_CTRL to
+            stringResource(R.string.trackpad_cursor_modifier_ctrl),
+        SettingsManager.TRACKPAD_CURSOR_MODIFIER_ALT to
+            stringResource(R.string.trackpad_cursor_modifier_alt)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        TrackpadSettingSwitchRow(
+            title = stringResource(R.string.trackpad_cursor_navigation_enabled_title),
+            description = stringResource(R.string.trackpad_cursor_navigation_enabled_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_NAVIGATION_ENABLED,
+            checked = enabled,
+            enabled = true,
+            onCheckedChange = { value ->
+                enabled = value
+                SettingsManager.setTrackpadCursorNavigationEnabled(context, value)
+            }
+        )
+        TrackpadSettingMenuRow(
+            title = stringResource(R.string.trackpad_cursor_activation_title),
+            description = stringResource(R.string.trackpad_cursor_activation_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_ACTIVATION,
+            selectedLabel = activationOptions.firstOrNull { it.first == activation }?.second ?: activation,
+            options = activationOptions,
+            expanded = activationMenuExpanded,
+            enabled = enabled,
+            onExpandedChange = { activationMenuExpanded = it },
+            onSelect = { value ->
+                activation = value
+                SettingsManager.setTrackpadCursorActivation(context, value)
+                activationMenuExpanded = false
+            }
+        )
+        TrackpadSettingMenuRow(
+            title = stringResource(R.string.trackpad_cursor_modifier_title),
+            description = stringResource(R.string.trackpad_cursor_modifier_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_MODIFIER,
+            selectedLabel = modifierOptions.firstOrNull { it.first == modifier }?.second ?: modifier,
+            options = modifierOptions,
+            expanded = modifierMenuExpanded,
+            enabled = enabled && activation == SettingsManager.TRACKPAD_CURSOR_ACTIVATION_MODIFIER,
+            onExpandedChange = { modifierMenuExpanded = it },
+            onSelect = { value ->
+                modifier = value
+                SettingsManager.setTrackpadCursorModifier(context, value)
+                modifierMenuExpanded = false
+            }
+        )
+        TrackpadSensitivitySlider(
+            title = stringResource(R.string.trackpad_cursor_horizontal_sensitivity_title),
+            description = stringResource(R.string.trackpad_cursor_horizontal_sensitivity_description),
+            value = charactersPerSwipe,
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_HORIZONTAL_SENSITIVITY,
+            valueRange = SettingsManager.getMinTrackpadCursorCharactersPerSwipe()..
+                SettingsManager.getMaxTrackpadCursorCharactersPerSwipe(),
+            steps = 8,
+            onValueChange = { value ->
+                charactersPerSwipe = value
+                SettingsManager.setTrackpadCursorCharactersPerSwipe(context, value)
+            }
+        )
+        TrackpadSensitivitySlider(
+            title = stringResource(R.string.trackpad_cursor_vertical_sensitivity_title),
+            description = stringResource(R.string.trackpad_cursor_vertical_sensitivity_description),
+            value = linesPerSwipe,
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_VERTICAL_SENSITIVITY,
+            valueRange = SettingsManager.getMinTrackpadCursorLinesPerSwipe()..
+                SettingsManager.getMaxTrackpadCursorLinesPerSwipe(),
+            steps = 8,
+            onValueChange = { value ->
+                linesPerSwipe = value
+                SettingsManager.setTrackpadCursorLinesPerSwipe(context, value)
+            }
+        )
+        TrackpadSettingSwitchRow(
+            title = stringResource(R.string.trackpad_cursor_acceleration_title),
+            description = stringResource(R.string.trackpad_cursor_acceleration_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_ACCELERATION,
+            checked = acceleration,
+            enabled = enabled,
+            onCheckedChange = { value ->
+                acceleration = value
+                SettingsManager.setTrackpadCursorAcceleration(context, value)
+            }
+        )
+        TrackpadSettingSwitchRow(
+            title = stringResource(R.string.trackpad_cursor_invert_horizontal_title),
+            description = stringResource(R.string.trackpad_cursor_invert_horizontal_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_INVERT_HORIZONTAL,
+            checked = invertHorizontal,
+            enabled = enabled,
+            onCheckedChange = { value ->
+                invertHorizontal = value
+                SettingsManager.setTrackpadCursorInvertHorizontal(context, value)
+            }
+        )
+        TrackpadSettingSwitchRow(
+            title = stringResource(R.string.trackpad_cursor_invert_vertical_title),
+            description = stringResource(R.string.trackpad_cursor_invert_vertical_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_INVERT_VERTICAL,
+            checked = invertVertical,
+            enabled = enabled,
+            onCheckedChange = { value ->
+                invertVertical = value
+                SettingsManager.setTrackpadCursorInvertVertical(context, value)
+            }
+        )
+        TrackpadSettingSwitchRow(
+            title = stringResource(R.string.trackpad_cursor_word_modifier_title),
+            description = stringResource(R.string.trackpad_cursor_word_modifier_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_WORD_MODIFIER,
+            checked = wordModifier,
+            enabled = enabled,
+            onCheckedChange = { value ->
+                wordModifier = value
+                SettingsManager.setTrackpadCursorWordModifier(context, value)
+            }
+        )
+        TrackpadSettingSwitchRow(
+            title = stringResource(R.string.trackpad_cursor_selection_modifier_title),
+            description = stringResource(R.string.trackpad_cursor_selection_modifier_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_SELECTION_MODIFIER,
+            checked = selectionModifier,
+            enabled = enabled,
+            onCheckedChange = { value ->
+                selectionModifier = value
+                SettingsManager.setTrackpadCursorSelectionModifier(context, value)
+            }
+        )
+    }
+}
+
+@Composable
+private fun TrackpadSettingSwitchRow(
+    title: String,
+    description: String,
+    linkId: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingRow(linkId)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onCheckedChange
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackpadSettingMenuRow(
+    title: String,
+    description: String,
+    linkId: String,
+    selectedLabel: String,
+    options: List<Pair<String, String>>,
+    expanded: Boolean,
+    enabled: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelect: (String) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .settingRow(linkId)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ExposedDropdownMenuBox(
+                expanded = expanded,
+                onExpandedChange = { if (enabled) onExpandedChange(it) }
+            ) {
+                OutlinedTextField(
+                    value = selectedLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    singleLine = true,
+                    enabled = enabled,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                    modifier = Modifier
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                        .fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { onExpandedChange(false) }
+                ) {
+                    options.forEach { (value, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = { onSelect(value) },
+                            leadingIcon = {
+                                if (label == selectedLabel) {
+                                    Icon(Icons.Filled.Check, contentDescription = null)
+                                }
+                            },
+                            contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TrackpadSensitivitySettings(
     suggestionSwipeThreshold: Float,
@@ -812,7 +1170,10 @@ private fun TrackpadSensitivitySlider(
     description: String,
     value: Float,
     linkId: String,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float> =
+        SettingsManager.getMinTrackpadSwipeThreshold()..SettingsManager.getMaxTrackpadSwipeThreshold(),
+    steps: Int = 10
 ) {
     Surface(
         modifier = Modifier
@@ -860,8 +1221,8 @@ private fun TrackpadSensitivitySlider(
             Slider(
                 value = value,
                 onValueChange = onValueChange,
-                valueRange = SettingsManager.getMinTrackpadSwipeThreshold()..SettingsManager.getMaxTrackpadSwipeThreshold(),
-                steps = 10
+                valueRange = valueRange,
+                steps = steps
             )
         }
     }

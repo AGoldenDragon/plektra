@@ -1633,6 +1633,32 @@ Each key can be configured as Keycode, Action, Native Ctrl, or None. Use overrid
     <string name="trackpad_suggestion_swipe_threshold_description">Distance required to swipe up and accept a suggestion.</string>
     <string name="trackpad_delete_swipe_threshold_title">Delete Swipe</string>
     <string name="trackpad_delete_swipe_threshold_description">Distance required to swipe left and delete the previous word.</string>
+    <string name="trackpad_cursor_navigation_title">Trackpad cursor navigation</string>
+    <string name="trackpad_cursor_navigation_description">Swipe the trackpad to move the text cursor.</string>
+    <string name="trackpad_cursor_navigation_enabled_title">Move cursor with trackpad</string>
+    <string name="trackpad_cursor_navigation_enabled_description">Slow swipes move the cursor; quick flicks keep accepting suggestions and deleting words.</string>
+    <string name="trackpad_cursor_activation_title">Activation</string>
+    <string name="trackpad_cursor_activation_description">Choose whether navigation always works in a text field or only while a modifier is held.</string>
+    <string name="trackpad_cursor_activation_always">Active in text fields</string>
+    <string name="trackpad_cursor_activation_modifier">Only with modifier</string>
+    <string name="trackpad_cursor_modifier_title">Activation modifier</string>
+    <string name="trackpad_cursor_modifier_description">Modifier that enables cursor navigation when activation requires one.</string>
+    <string name="trackpad_cursor_modifier_ctrl">Ctrl</string>
+    <string name="trackpad_cursor_modifier_alt">Alt</string>
+    <string name="trackpad_cursor_horizontal_sensitivity_title">Horizontal speed</string>
+    <string name="trackpad_cursor_horizontal_sensitivity_description">Characters crossed by one full swipe across the trackpad.</string>
+    <string name="trackpad_cursor_vertical_sensitivity_title">Vertical speed</string>
+    <string name="trackpad_cursor_vertical_sensitivity_description">Lines crossed by one full swipe across the trackpad.</string>
+    <string name="trackpad_cursor_acceleration_title">Acceleration</string>
+    <string name="trackpad_cursor_acceleration_description">Longer drags travel further without changing the base speed.</string>
+    <string name="trackpad_cursor_invert_horizontal_title">Invert horizontal</string>
+    <string name="trackpad_cursor_invert_horizontal_description">Swipe left to move the cursor right and vice versa.</string>
+    <string name="trackpad_cursor_invert_vertical_title">Invert vertical</string>
+    <string name="trackpad_cursor_invert_vertical_description">Swipe down to move up a line and vice versa.</string>
+    <string name="trackpad_cursor_word_modifier_title">Ctrl for words</string>
+    <string name="trackpad_cursor_word_modifier_description">Hold Ctrl while navigating to move by whole words.</string>
+    <string name="trackpad_cursor_selection_modifier_title">Shift selects</string>
+    <string name="trackpad_cursor_selection_modifier_description">Hold Shift while navigating to extend the selection.</string>
 
     <!-- Trackpad Gesture Tutorial -->
     <string name="trackpad_tutorial_title">Trackpad Gesture Suggestions</string>

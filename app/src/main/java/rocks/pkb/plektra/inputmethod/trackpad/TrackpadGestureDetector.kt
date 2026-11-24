@@ -25,6 +25,8 @@ class TrackpadGestureDetector(
     private val swipeUpThreshold: Int = DEFAULT_SWIPE_UP_THRESHOLD,
     private val minVelocityThreshold: Double = DEFAULT_MIN_VELOCITY_THRESHOLD,
     private val logTag: String = DEFAULT_LOG_TAG,
+    private val onCursorMove: ((dx: Float, dy: Float, gestureElapsedMs: Long) -> Boolean)? = null,
+    private val onCursorGestureEnd: (() -> Unit)? = null,
     private val shizukuPing: () -> Boolean = { 
         Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED 
     }
@@ -42,6 +44,14 @@ class TrackpadGestureDetector(
     private var startYSet = false
     private var trackpadXRange = TrackpadAxisRange(0f, trackpadMaxX.toFloat())
     private var startTime: Long = 0
+    private var trackpadYRange: TrackpadAxisRange? = null
+    private var lastEventX = 0
+    private var lastEventY = 0
+    private var hasLastEventX = false
+    private var hasLastEventY = false
+    private var pendingDx = 0f
+    private var pendingDy = 0f
+    private var cursorNavigationClaimed = false
     private var endTime: Long = 0
 
     fun start() {
@@ -98,6 +108,7 @@ class TrackpadGestureDetector(
                     else -> fallbackEventDevice
                 }
                 selectedDevice?.xRange?.takeIf { it.isValid }?.let { trackpadXRange = it }
+                selectedDevice?.yRange?.takeIf { it.isValid }?.let { trackpadYRange = it }
 
                 Log.d(
                     DEBUG_TAG,
@@ -140,6 +151,7 @@ class TrackpadGestureDetector(
         geteventProcess = null
         geteventJob?.cancel()
         geteventJob = null
+        resetCursorNavigation()
         Log.d(logTag, "Trackpad gesture detection stopped")
     }
 
@@ -157,16 +169,23 @@ class TrackpadGestureDetector(
                 startXSet = false
                 startYSet = false
                 startTime = System.nanoTime()
+                resetCursorNavigation()
+            }
+
+            line.contains("SYN_REPORT") -> {
+                if (touchDown) flushCursorNavigation()
             }
 
             line.contains("BTN_TOUCH") && line.contains("UP") -> {
-                if (touchDown && startXSet && startYSet) {
+                flushCursorNavigation()
+                if (touchDown && startXSet && startYSet && !cursorNavigationClaimed) {
                     endTime = System.nanoTime()
                     detectGesture()
                 }
                 touchDown = false
                 startXSet = false
                 startYSet = false
+                resetCursorNavigation()
             }
 
             line.contains("ABS_MT_POSITION_X") -> {
@@ -176,6 +195,13 @@ class TrackpadGestureDetector(
                     val newX = hexValue.toIntOrNull(16)
                     if (newX != null) {
                         currentX = newX
+                        if (touchDown && hasLastEventX) {
+                            pendingDx += (newX - lastEventX).toFloat()
+                        }
+                        if (touchDown) {
+                            lastEventX = newX
+                            hasLastEventX = true
+                        }
                         if (touchDown && !startXSet) {
                             startX = newX
                             startXSet = true
@@ -191,6 +217,13 @@ class TrackpadGestureDetector(
                     val newY = hexValue.toIntOrNull(16)
                     if (newY != null) {
                         currentY = newY
+                        if (touchDown && hasLastEventY) {
+                            pendingDy += (newY - lastEventY).toFloat()
+                        }
+                        if (touchDown) {
+                            lastEventY = newY
+                            hasLastEventY = true
+                        }
                         if (touchDown && !startYSet) {
                             startY = newY
                             startYSet = true
@@ -198,6 +231,36 @@ class TrackpadGestureDetector(
                     }
                 }
             }
+        }
+    }
+
+    private fun resetCursorNavigation() {
+        pendingDx = 0f
+        pendingDy = 0f
+        hasLastEventX = false
+        hasLastEventY = false
+        cursorNavigationClaimed = false
+        onCursorGestureEnd?.invoke()
+    }
+
+    /**
+     * Forwards the movement accumulated since the previous SYN_REPORT as a normalized delta, so the
+     * callback sees the same units as the native IME provider.
+     */
+    private fun flushCursorNavigation() {
+        val onMove = onCursorMove ?: return
+        val dx = pendingDx
+        val dy = pendingDy
+        pendingDx = 0f
+        pendingDy = 0f
+        if (dx == 0f && dy == 0f) return
+
+        val xSpan = trackpadXRange.span
+        if (xSpan <= 0f) return
+        val ySpan = trackpadYRange?.span?.takeIf { it > 0f } ?: xSpan
+        val elapsedMs = (System.nanoTime() - startTime) / 1_000_000L
+        if (onMove(dx / xSpan, dy / ySpan, elapsedMs)) {
+            cursorNavigationClaimed = true
         }
     }
 

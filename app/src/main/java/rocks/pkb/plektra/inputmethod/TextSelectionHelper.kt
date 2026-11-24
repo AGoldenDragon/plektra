@@ -1,8 +1,25 @@
 package rocks.pkb.plektra.inputmethod
 
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.util.Log
+
+/** Unit a cursor move should advance by. */
+enum class CursorMoveUnit {
+    CHARACTER,
+    WORD,
+    LINE
+}
+
+/** Direction a cursor move should advance in. */
+enum class CursorMoveDirection {
+    LEFT,
+    RIGHT,
+    UP,
+    DOWN
+}
 
 /**
  * Helper for handling text selection operations.
@@ -496,6 +513,175 @@ object TextSelectionHelper {
         return false
     }
     
+    /**
+     * Moves the cursor (or the moving selection edge) by [steps] of the given [unit].
+     *
+     * Horizontal movement reuses the selection helpers above; vertical movement is forwarded to the
+     * text field as DPAD up/down key events so line wrapping is handled by the editor itself.
+     *
+     * @return true if at least one step was applied
+     */
+    fun moveCursor(
+        inputConnection: InputConnection,
+        direction: CursorMoveDirection,
+        unit: CursorMoveUnit = CursorMoveUnit.CHARACTER,
+        steps: Int = 1,
+        extendSelection: Boolean = false
+    ): Boolean {
+        if (steps <= 0) return false
+        return try {
+            when (direction) {
+                CursorMoveDirection.LEFT,
+                CursorMoveDirection.RIGHT -> moveWithinText(
+                    inputConnection,
+                    direction,
+                    unit,
+                    steps,
+                    extendSelection
+                )
+                CursorMoveDirection.UP,
+                CursorMoveDirection.DOWN -> sendLineNavigation(
+                    inputConnection,
+                    direction,
+                    steps,
+                    extendSelection
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in moveCursor", e)
+            false
+        }
+    }
+
+    private fun moveWithinText(
+        inputConnection: InputConnection,
+        direction: CursorMoveDirection,
+        unit: CursorMoveUnit,
+        steps: Int,
+        extendSelection: Boolean
+    ): Boolean {
+        val extractedText = inputConnection.getExtractedText(
+            ExtractedTextRequest().apply {
+                flags = android.view.inputmethod.ExtractedText.FLAG_SELECTING
+            },
+            0
+        )
+        if (extractedText == null) {
+            // Fall back to the single-step helpers when the editor refuses to extract its text.
+            var handled = false
+            repeat(steps) {
+                val step = when (unit) {
+                    CursorMoveUnit.CHARACTER -> if (direction == CursorMoveDirection.LEFT) {
+                        if (extendSelection) expandSelectionLeft(inputConnection) else moveCursorLeft(inputConnection)
+                    } else {
+                        if (extendSelection) expandSelectionRight(inputConnection) else moveCursorRight(inputConnection)
+                    }
+                    CursorMoveUnit.WORD -> if (direction == CursorMoveDirection.LEFT) {
+                        if (extendSelection) expandSelectionWordLeft(inputConnection) else moveCursorWordLeft(inputConnection)
+                    } else {
+                        if (extendSelection) expandSelectionWordRight(inputConnection) else moveCursorWordRight(inputConnection)
+                    }
+                    CursorMoveUnit.LINE -> false
+                }
+                if (!step) return@repeat
+                handled = true
+            }
+            return handled
+        }
+
+        val text = extractedText.text?.toString() ?: return false
+        val selectionStart = extractedText.selectionStart
+        val selectionEnd = extractedText.selectionEnd
+        if (selectionStart < 0 || selectionEnd < 0) return false
+        val selectionDirection = if (direction == CursorMoveDirection.LEFT) {
+            SelectionDirection.Left
+        } else {
+            SelectionDirection.Right
+        }
+
+        if (!extendSelection) {
+            var position = if (selectionStart != selectionEnd) {
+                if (direction == CursorMoveDirection.LEFT) selectionStart else selectionEnd
+            } else {
+                selectionStart
+            }
+            var moved = false
+            for (step in 0 until steps) {
+                val next = nextHorizontalPosition(text, position, direction, unit, extendSelection = false)
+                if (next == position) break
+                position = next
+                moved = true
+            }
+            if (!moved) return false
+            inputConnection.setSelection(position, position)
+            clearSelectionAnchor()
+            Log.d(TAG, "moveCursor: cursor moved to $position")
+            return true
+        }
+
+        val anchor = selectionAnchor(selectionStart, selectionEnd, selectionDirection)
+        var edge = movingSelectionEdge(selectionStart, selectionEnd, anchor)
+        var moved = false
+        for (step in 0 until steps) {
+            val next = nextHorizontalPosition(text, edge, direction, unit, extendSelection = true)
+            if (next == edge) break
+            edge = next
+            moved = true
+        }
+        if (!moved) return false
+        val handled = applySelectionMove(inputConnection, anchor, edge)
+        Log.d(TAG, "moveCursor: selection edge moved to $edge with anchor $anchor")
+        return handled
+    }
+
+    private fun nextHorizontalPosition(
+        text: String,
+        position: Int,
+        direction: CursorMoveDirection,
+        unit: CursorMoveUnit,
+        extendSelection: Boolean
+    ): Int {
+        val left = direction == CursorMoveDirection.LEFT
+        return when (unit) {
+            CursorMoveUnit.CHARACTER -> if (left) position - 1 else position + 1
+            CursorMoveUnit.WORD -> when {
+                left -> previousWordStart(text, position)
+                extendSelection -> nextWordEnd(text, position)
+                else -> nextWordStart(text, position)
+            }
+            CursorMoveUnit.LINE -> position
+        }.coerceIn(0, text.length)
+    }
+
+    private fun sendLineNavigation(
+        inputConnection: InputConnection,
+        direction: CursorMoveDirection,
+        steps: Int,
+        extendSelection: Boolean
+    ): Boolean {
+        val keyCode = if (direction == CursorMoveDirection.UP) {
+            KeyEvent.KEYCODE_DPAD_UP
+        } else {
+            KeyEvent.KEYCODE_DPAD_DOWN
+        }
+        val metaState = if (extendSelection) {
+            KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        } else {
+            0
+        }
+        var handled = false
+        repeat(steps) {
+            val eventTime = SystemClock.uptimeMillis()
+            val down = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0, metaState)
+            val up = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0, metaState)
+            if (inputConnection.sendKeyEvent(down)) {
+                inputConnection.sendKeyEvent(up)
+                handled = true
+            }
+        }
+        return handled
+    }
+
     /**
      * Deletes last word before cursor.
      */

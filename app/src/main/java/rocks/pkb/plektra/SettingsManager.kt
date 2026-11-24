@@ -168,6 +168,16 @@ object SettingsManager {
     private const val KEY_TRACKPAD_DELETE_SWIPE_THRESHOLD = "trackpad_delete_swipe_threshold"
     private const val KEY_TRACKPAD_PROVIDER = "trackpad_provider" // shizuku | native_ime
     private const val KEY_TRACKPAD_SHIZUKU_DEVICE = "trackpad_shizuku_device"
+    private const val KEY_TRACKPAD_CURSOR_NAVIGATION_ENABLED = "trackpad_cursor_navigation_enabled" // Swipe the trackpad to move the text cursor
+    private const val KEY_TRACKPAD_CURSOR_ACTIVATION = "trackpad_cursor_navigation_activation" // always | modifier
+    private const val KEY_TRACKPAD_CURSOR_MODIFIER = "trackpad_cursor_navigation_modifier" // ctrl | alt
+    private const val KEY_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE = "trackpad_cursor_characters_per_swipe"
+    private const val KEY_TRACKPAD_CURSOR_LINES_PER_SWIPE = "trackpad_cursor_lines_per_swipe"
+    private const val KEY_TRACKPAD_CURSOR_ACCELERATION = "trackpad_cursor_acceleration"
+    private const val KEY_TRACKPAD_CURSOR_INVERT_HORIZONTAL = "trackpad_cursor_invert_horizontal"
+    private const val KEY_TRACKPAD_CURSOR_INVERT_VERTICAL = "trackpad_cursor_invert_vertical"
+    private const val KEY_TRACKPAD_CURSOR_WORD_MODIFIER = "trackpad_cursor_word_modifier"
+    private const val KEY_TRACKPAD_CURSOR_SELECTION_MODIFIER = "trackpad_cursor_selection_modifier"
     private const val KEY_SHIFT_BACKSPACE_DELETE = "shift_backspace_delete" // Shift + Backspace performs forward delete
     private const val KEY_ALT_BACKSPACE_DELETE = "alt_backspace_delete" // Alt + Backspace performs forward delete
     private const val KEY_BACKSPACE_AT_START_DELETE = "backspace_at_start_delete" // Backspace at line start performs forward delete
@@ -437,6 +447,31 @@ object SettingsManager {
     private val SWIPE_TO_DELETE_PROVIDER_VALUES = setOf(
         SWIPE_TO_DELETE_PROVIDER_TITAN2_KEYCODE,
         SWIPE_TO_DELETE_PROVIDER_NATIVE_IME
+    )
+    const val TRACKPAD_CURSOR_ACTIVATION_ALWAYS = "always"
+    const val TRACKPAD_CURSOR_ACTIVATION_MODIFIER = "modifier"
+    const val TRACKPAD_CURSOR_MODIFIER_CTRL = "ctrl"
+    const val TRACKPAD_CURSOR_MODIFIER_ALT = "alt"
+    private const val DEFAULT_TRACKPAD_CURSOR_NAVIGATION_ENABLED = true
+    private const val DEFAULT_TRACKPAD_CURSOR_ACTIVATION = TRACKPAD_CURSOR_ACTIVATION_ALWAYS
+    private const val DEFAULT_TRACKPAD_CURSOR_MODIFIER = TRACKPAD_CURSOR_MODIFIER_CTRL
+    private const val DEFAULT_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE = 16f
+    private const val DEFAULT_TRACKPAD_CURSOR_LINES_PER_SWIPE = 8f
+    private const val MIN_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE = 4f
+    private const val MAX_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE = 40f
+    private const val MIN_TRACKPAD_CURSOR_LINES_PER_SWIPE = 3f
+    private const val MAX_TRACKPAD_CURSOR_LINES_PER_SWIPE = 20f
+    private const val DEFAULT_TRACKPAD_CURSOR_ACCELERATION = true
+    private const val DEFAULT_TRACKPAD_CURSOR_INVERT = false
+    private const val DEFAULT_TRACKPAD_CURSOR_WORD_MODIFIER = true
+    private const val DEFAULT_TRACKPAD_CURSOR_SELECTION_MODIFIER = true
+    private val TRACKPAD_CURSOR_ACTIVATION_VALUES = setOf(
+        TRACKPAD_CURSOR_ACTIVATION_ALWAYS,
+        TRACKPAD_CURSOR_ACTIVATION_MODIFIER
+    )
+    private val TRACKPAD_CURSOR_MODIFIER_VALUES = setOf(
+        TRACKPAD_CURSOR_MODIFIER_CTRL,
+        TRACKPAD_CURSOR_MODIFIER_ALT
     )
     private const val DEFAULT_SHIFT_BACKSPACE_DELETE = false
     private const val DEFAULT_ALT_BACKSPACE_DELETE = false
@@ -5716,6 +5751,160 @@ object SettingsManager {
         getPreferences(context).edit()
             .putString(KEY_TRACKPAD_SHIZUKU_DEVICE, normalized)
             .apply()
+    }
+
+    fun getTrackpadCursorNavigationEnabled(context: Context): Boolean {
+        return getPreferences(context).getBoolean(
+            KEY_TRACKPAD_CURSOR_NAVIGATION_ENABLED,
+            DEFAULT_TRACKPAD_CURSOR_NAVIGATION_ENABLED
+        )
+    }
+
+    fun setTrackpadCursorNavigationEnabled(context: Context, enabled: Boolean) {
+        getPreferences(context).edit()
+            .putBoolean(KEY_TRACKPAD_CURSOR_NAVIGATION_ENABLED, enabled)
+            .commit()
+    }
+
+    fun getTrackpadCursorActivation(context: Context): String {
+        val value = getPreferences(context)
+            .getString(KEY_TRACKPAD_CURSOR_ACTIVATION, DEFAULT_TRACKPAD_CURSOR_ACTIVATION)
+            .orEmpty()
+        return if (TRACKPAD_CURSOR_ACTIVATION_VALUES.contains(value)) value else DEFAULT_TRACKPAD_CURSOR_ACTIVATION
+    }
+
+    fun setTrackpadCursorActivation(context: Context, activation: String) {
+        val normalized = if (TRACKPAD_CURSOR_ACTIVATION_VALUES.contains(activation)) {
+            activation
+        } else {
+            DEFAULT_TRACKPAD_CURSOR_ACTIVATION
+        }
+        getPreferences(context).edit()
+            .putString(KEY_TRACKPAD_CURSOR_ACTIVATION, normalized)
+            .commit()
+    }
+
+    fun getTrackpadCursorModifier(context: Context): String {
+        val value = getPreferences(context)
+            .getString(KEY_TRACKPAD_CURSOR_MODIFIER, DEFAULT_TRACKPAD_CURSOR_MODIFIER)
+            .orEmpty()
+        return if (TRACKPAD_CURSOR_MODIFIER_VALUES.contains(value)) value else DEFAULT_TRACKPAD_CURSOR_MODIFIER
+    }
+
+    fun setTrackpadCursorModifier(context: Context, modifier: String) {
+        val normalized = if (TRACKPAD_CURSOR_MODIFIER_VALUES.contains(modifier)) {
+            modifier
+        } else {
+            DEFAULT_TRACKPAD_CURSOR_MODIFIER
+        }
+        getPreferences(context).edit()
+            .putString(KEY_TRACKPAD_CURSOR_MODIFIER, normalized)
+            .commit()
+    }
+
+    fun getTrackpadCursorCharactersPerSwipe(context: Context): Float {
+        return getPreferences(context).getFloat(
+            KEY_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE,
+            DEFAULT_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE
+        ).coerceIn(MIN_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE, MAX_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE)
+    }
+
+    fun setTrackpadCursorCharactersPerSwipe(context: Context, value: Float) {
+        val clamped = value.coerceIn(
+            MIN_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE,
+            MAX_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE
+        )
+        getPreferences(context).edit()
+            .putFloat(KEY_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE, clamped)
+            .commit()
+    }
+
+    fun getMinTrackpadCursorCharactersPerSwipe(): Float = MIN_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE
+    fun getMaxTrackpadCursorCharactersPerSwipe(): Float = MAX_TRACKPAD_CURSOR_CHARACTERS_PER_SWIPE
+
+    fun getTrackpadCursorLinesPerSwipe(context: Context): Float {
+        return getPreferences(context).getFloat(
+            KEY_TRACKPAD_CURSOR_LINES_PER_SWIPE,
+            DEFAULT_TRACKPAD_CURSOR_LINES_PER_SWIPE
+        ).coerceIn(MIN_TRACKPAD_CURSOR_LINES_PER_SWIPE, MAX_TRACKPAD_CURSOR_LINES_PER_SWIPE)
+    }
+
+    fun setTrackpadCursorLinesPerSwipe(context: Context, value: Float) {
+        val clamped = value.coerceIn(
+            MIN_TRACKPAD_CURSOR_LINES_PER_SWIPE,
+            MAX_TRACKPAD_CURSOR_LINES_PER_SWIPE
+        )
+        getPreferences(context).edit()
+            .putFloat(KEY_TRACKPAD_CURSOR_LINES_PER_SWIPE, clamped)
+            .commit()
+    }
+
+    fun getMinTrackpadCursorLinesPerSwipe(): Float = MIN_TRACKPAD_CURSOR_LINES_PER_SWIPE
+    fun getMaxTrackpadCursorLinesPerSwipe(): Float = MAX_TRACKPAD_CURSOR_LINES_PER_SWIPE
+
+    fun getTrackpadCursorAcceleration(context: Context): Boolean {
+        return getPreferences(context).getBoolean(
+            KEY_TRACKPAD_CURSOR_ACCELERATION,
+            DEFAULT_TRACKPAD_CURSOR_ACCELERATION
+        )
+    }
+
+    fun setTrackpadCursorAcceleration(context: Context, enabled: Boolean) {
+        getPreferences(context).edit()
+            .putBoolean(KEY_TRACKPAD_CURSOR_ACCELERATION, enabled)
+            .commit()
+    }
+
+    fun getTrackpadCursorInvertHorizontal(context: Context): Boolean {
+        return getPreferences(context).getBoolean(
+            KEY_TRACKPAD_CURSOR_INVERT_HORIZONTAL,
+            DEFAULT_TRACKPAD_CURSOR_INVERT
+        )
+    }
+
+    fun setTrackpadCursorInvertHorizontal(context: Context, enabled: Boolean) {
+        getPreferences(context).edit()
+            .putBoolean(KEY_TRACKPAD_CURSOR_INVERT_HORIZONTAL, enabled)
+            .commit()
+    }
+
+    fun getTrackpadCursorInvertVertical(context: Context): Boolean {
+        return getPreferences(context).getBoolean(
+            KEY_TRACKPAD_CURSOR_INVERT_VERTICAL,
+            DEFAULT_TRACKPAD_CURSOR_INVERT
+        )
+    }
+
+    fun setTrackpadCursorInvertVertical(context: Context, enabled: Boolean) {
+        getPreferences(context).edit()
+            .putBoolean(KEY_TRACKPAD_CURSOR_INVERT_VERTICAL, enabled)
+            .commit()
+    }
+
+    fun getTrackpadCursorWordModifier(context: Context): Boolean {
+        return getPreferences(context).getBoolean(
+            KEY_TRACKPAD_CURSOR_WORD_MODIFIER,
+            DEFAULT_TRACKPAD_CURSOR_WORD_MODIFIER
+        )
+    }
+
+    fun setTrackpadCursorWordModifier(context: Context, enabled: Boolean) {
+        getPreferences(context).edit()
+            .putBoolean(KEY_TRACKPAD_CURSOR_WORD_MODIFIER, enabled)
+            .commit()
+    }
+
+    fun getTrackpadCursorSelectionModifier(context: Context): Boolean {
+        return getPreferences(context).getBoolean(
+            KEY_TRACKPAD_CURSOR_SELECTION_MODIFIER,
+            DEFAULT_TRACKPAD_CURSOR_SELECTION_MODIFIER
+        )
+    }
+
+    fun setTrackpadCursorSelectionModifier(context: Context, enabled: Boolean) {
+        getPreferences(context).edit()
+            .putBoolean(KEY_TRACKPAD_CURSOR_SELECTION_MODIFIER, enabled)
+            .commit()
     }
 
     private fun isTrackpadEventNode(value: String): Boolean {

@@ -107,6 +107,17 @@ object SettingLinkIds {
     const val TRACKPAD_SENSITIVITY = "trackpad.sensitivity"
     const val TRACKPAD_SUGGESTION_SWIPE_THRESHOLD = "trackpad.suggestion_swipe_threshold"
     const val TRACKPAD_DELETE_SWIPE_THRESHOLD = "trackpad.delete_swipe_threshold"
+    const val TRACKPAD_CURSOR_NAVIGATION = "trackpad.cursor_navigation"
+    const val TRACKPAD_CURSOR_NAVIGATION_ENABLED = "trackpad.cursor_navigation_enabled"
+    const val TRACKPAD_CURSOR_ACTIVATION = "trackpad.cursor_activation"
+    const val TRACKPAD_CURSOR_MODIFIER = "trackpad.cursor_modifier"
+    const val TRACKPAD_CURSOR_HORIZONTAL_SENSITIVITY = "trackpad.cursor_horizontal_sensitivity"
+    const val TRACKPAD_CURSOR_VERTICAL_SENSITIVITY = "trackpad.cursor_vertical_sensitivity"
+    const val TRACKPAD_CURSOR_ACCELERATION = "trackpad.cursor_acceleration"
+    const val TRACKPAD_CURSOR_INVERT_HORIZONTAL = "trackpad.cursor_invert_horizontal"
+    const val TRACKPAD_CURSOR_INVERT_VERTICAL = "trackpad.cursor_invert_vertical"
+    const val TRACKPAD_CURSOR_WORD_MODIFIER = "trackpad.cursor_word_modifier"
+    const val TRACKPAD_CURSOR_SELECTION_MODIFIER = "trackpad.cursor_selection_modifier"
     const val TRACKPAD_DEBUG = "trackpad.debug"
 
     // Modifiers screen
@@ -738,6 +749,72 @@ object SettingLinkRegistry {
             SettingLinkIds.TRACKPAD_DELETE_SWIPE_THRESHOLD,
             R.string.trackpad_delete_swipe_threshold_title,
             R.string.trackpad_delete_swipe_threshold_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_NAVIGATION,
+            R.string.trackpad_cursor_navigation_title,
+            R.string.trackpad_cursor_navigation_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_NAVIGATION_ENABLED,
+            R.string.trackpad_cursor_navigation_enabled_title,
+            R.string.trackpad_cursor_navigation_enabled_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_ACTIVATION,
+            R.string.trackpad_cursor_activation_title,
+            R.string.trackpad_cursor_activation_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_MODIFIER,
+            R.string.trackpad_cursor_modifier_title,
+            R.string.trackpad_cursor_modifier_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_HORIZONTAL_SENSITIVITY,
+            R.string.trackpad_cursor_horizontal_sensitivity_title,
+            R.string.trackpad_cursor_horizontal_sensitivity_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_VERTICAL_SENSITIVITY,
+            R.string.trackpad_cursor_vertical_sensitivity_title,
+            R.string.trackpad_cursor_vertical_sensitivity_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_ACCELERATION,
+            R.string.trackpad_cursor_acceleration_title,
+            R.string.trackpad_cursor_acceleration_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_INVERT_HORIZONTAL,
+            R.string.trackpad_cursor_invert_horizontal_title,
+            R.string.trackpad_cursor_invert_horizontal_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_INVERT_VERTICAL,
+            R.string.trackpad_cursor_invert_vertical_title,
+            R.string.trackpad_cursor_invert_vertical_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_WORD_MODIFIER,
+            R.string.trackpad_cursor_word_modifier_title,
+            R.string.trackpad_cursor_word_modifier_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_SELECTION_MODIFIER,
+            R.string.trackpad_cursor_selection_modifier_title,
+            R.string.trackpad_cursor_selection_modifier_description,
             destination = SettingsDestination.Advanced
         ),
         entry(
