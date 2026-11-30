@@ -353,6 +353,20 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     private var nativeTrackpadLastEventTimeUptimeMs: Long = 0L
     private var nativeTrackpadGestureHandled: Boolean = false
     private val trackpadCursorNavigator = TrackpadCursorNavigator()
+    private val trackpadTypingQuietMs = 350L
+    @Volatile
+    private var lastTypedKeyAtUptimeMs = 0L
+    private val trackpadNonTypingKeyCodes = setOf(
+        KeyEvent.KEYCODE_SHIFT_LEFT,
+        KeyEvent.KEYCODE_SHIFT_RIGHT,
+        KeyEvent.KEYCODE_CTRL_LEFT,
+        KeyEvent.KEYCODE_CTRL_RIGHT,
+        KeyEvent.KEYCODE_ALT_LEFT,
+        KeyEvent.KEYCODE_ALT_RIGHT,
+        KeyEvent.KEYCODE_META_LEFT,
+        KeyEvent.KEYCODE_META_RIGHT,
+        KeyEvent.KEYCODE_CAPS_LOCK
+    )
     private var nativeTrackpadGestureAtMs: Long = 0L
     private var trackpadDecorMotionView: View? = null
 
@@ -5030,6 +5044,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     }
 
     override fun onKeyDown(keyCode_: Int, event_: KeyEvent?): Boolean {
+        rememberTypingKey(keyCode_)
         if (liveSpeechEditor != null && (event_?.unicodeChar?.let { it != 0 } == true ||
             keyCode_ in listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN))) {
@@ -6327,7 +6342,10 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             }
             MotionEvent.ACTION_UP -> {
                 val start = nativeTrackpadGestureStart
-                if (start != null && !nativeTrackpadGestureHandled) {
+                // With no competing pad action, navigation owns the touch and nothing else is classified.
+                val cursorOwnsGesture = isTrackpadCursorNavigationActiveNow() &&
+                    isTrackpadCursorNavigationSoleTrackpadAction()
+                if (start != null && !nativeTrackpadGestureHandled && !cursorOwnsGesture) {
                     handleNativeImeTrackpadSwipeCandidate(
                         start = start,
                         x = nativeTrackpadLastX,
@@ -6509,6 +6527,16 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             ctrlLatchFromNavMode
     }
 
+    /**
+     * Notes that the user is typing on the physical keys. The keys and the trackpad share one touch
+     * surface, so the pad reports every keystroke as a small drag; knowing when the last key was
+     * pressed lets cursor navigation ignore that noise instead of moving the caret mid-word.
+     */
+    private fun rememberTypingKey(keyCode: Int) {
+        if (keyCode in trackpadNonTypingKeyCodes) return
+        lastTypedKeyAtUptimeMs = SystemClock.uptimeMillis()
+    }
+
     private fun isShiftHeldNow(): Boolean {
         // Auto-capitalization arms a one-shot Shift so the next letter is uppercase; that is not
         // the user holding Shift, so it must not turn trackpad cursor navigation into selection.
@@ -6543,17 +6571,43 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             wordModifierEnabled = SettingsManager.getTrackpadCursorWordModifier(this),
             selectionModifierEnabled = SettingsManager.getTrackpadCursorSelectionModifier(this),
             ctrlActive = isCtrlHeldNow(),
-            shiftActive = isShiftHeldNow()
+            shiftActive = isShiftHeldNow(),
+            soleTrackpadAction = isTrackpadCursorNavigationSoleTrackpadAction(),
+            recentTyping = SystemClock.uptimeMillis() - lastTypedKeyAtUptimeMs < trackpadTypingQuietMs
         )
+    }
+
+    /**
+     * True when cursor navigation is the only trackpad action that can use the current touch: no
+     * suggestion is available to accept and swipe-to-delete is not bound to this pad provider. The
+     * gesture heuristics then have nothing to protect and can be skipped entirely.
+     */
+    private fun isTrackpadCursorNavigationSoleTrackpadAction(): Boolean {
+        if (SettingsManager.getTrackpadProvider(this) == SettingsManager.TRACKPAD_PROVIDER_NATIVE_IME &&
+            SettingsManager.getSwipeToDelete(this) &&
+            SettingsManager.getSwipeToDeleteProvider(this) ==
+            SettingsManager.SWIPE_TO_DELETE_PROVIDER_NATIVE_IME
+        ) {
+            return false
+        }
+        if (latestSuggestionResults.isNotEmpty()) return false
+        if (suggestionController.pendingAddWord() != null) return false
+        return true
     }
 
     private fun applyTrackpadCursorDelta(delta: TrackpadCursorDelta): Boolean {
         if (!isTrackpadCursorNavigationActiveNow()) return false
         val inputConnection = currentInputConnection ?: return false
         val unit = if (delta.wordMode) CursorMoveUnit.WORD else CursorMoveUnit.CHARACTER
+        // In a right-to-left paragraph the visual direction is the opposite of the logical one.
+        val horizontalSteps = if (TextSelectionHelper.isCursorInRtlText(inputConnection)) {
+            -delta.horizontalSteps
+        } else {
+            delta.horizontalSteps
+        }
         var handled = false
-        if (delta.horizontalSteps != 0) {
-            val direction = if (delta.horizontalSteps < 0) {
+        if (horizontalSteps != 0) {
+            val direction = if (horizontalSteps < 0) {
                 CursorMoveDirection.LEFT
             } else {
                 CursorMoveDirection.RIGHT
@@ -6562,7 +6616,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 inputConnection = inputConnection,
                 direction = direction,
                 unit = unit,
-                steps = kotlin.math.abs(delta.horizontalSteps),
+                steps = kotlin.math.abs(horizontalSteps),
                 extendSelection = delta.selectionMode
             ) || handled
         }
@@ -6577,7 +6631,8 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 direction = direction,
                 unit = CursorMoveUnit.LINE,
                 steps = kotlin.math.abs(delta.verticalSteps),
-                extendSelection = delta.selectionMode
+                extendSelection = delta.selectionMode,
+                keepCursorInField = SettingsManager.getTrackpadCursorKeepFocus(this)
             ) || handled
         }
         return handled

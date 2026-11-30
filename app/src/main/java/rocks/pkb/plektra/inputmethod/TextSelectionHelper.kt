@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.util.Log
+import rocks.pkb.plektra.inputmethod.trackpad.BidiTextDirection
 
 /** Unit a cursor move should advance by. */
 enum class CursorMoveUnit {
@@ -526,7 +527,8 @@ object TextSelectionHelper {
         direction: CursorMoveDirection,
         unit: CursorMoveUnit = CursorMoveUnit.CHARACTER,
         steps: Int = 1,
-        extendSelection: Boolean = false
+        extendSelection: Boolean = false,
+        keepCursorInField: Boolean = false
     ): Boolean {
         if (steps <= 0) return false
         return try {
@@ -544,11 +546,30 @@ object TextSelectionHelper {
                     inputConnection,
                     direction,
                     steps,
-                    extendSelection
+                    extendSelection,
+                    keepCursorInField
                 )
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error in moveCursor", e)
+            false
+        }
+    }
+
+    /**
+     * True when the paragraph around the cursor is right-to-left, so a horizontal movement has to
+     * be mirrored to match the visual layout. Falls back to left-to-right when the editor refuses
+     * to extract its text.
+     */
+    fun isCursorInRtlText(inputConnection: InputConnection): Boolean {
+        return try {
+            val extractedText = inputConnection.getExtractedText(ExtractedTextRequest(), 0)
+                ?: return false
+            val text = extractedText.text ?: return false
+            val cursor = if (extractedText.selectionEnd >= 0) extractedText.selectionEnd else 0
+            BidiTextDirection.isRtlParagraph(text, cursor)
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to resolve paragraph direction", e)
             false
         }
     }
@@ -657,8 +678,17 @@ object TextSelectionHelper {
         inputConnection: InputConnection,
         direction: CursorMoveDirection,
         steps: Int,
-        extendSelection: Boolean
+        extendSelection: Boolean,
+        keepCursorInField: Boolean
     ): Boolean {
+        // A step with no line left in that direction does not move the caret; the editor passes
+        // the key on and the window moves focus to the next view, such as a send button.
+        val allowedSteps = if (keepCursorInField) {
+            minOf(steps, countLineBreaksAhead(inputConnection, direction))
+        } else {
+            steps
+        }
+        if (allowedSteps <= 0) return false
         val keyCode = if (direction == CursorMoveDirection.UP) {
             KeyEvent.KEYCODE_DPAD_UP
         } else {
@@ -670,7 +700,7 @@ object TextSelectionHelper {
             0
         }
         var handled = false
-        repeat(steps) {
+        repeat(allowedSteps) {
             val eventTime = SystemClock.uptimeMillis()
             val down = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0, metaState)
             val up = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0, metaState)
@@ -680,6 +710,36 @@ object TextSelectionHelper {
             }
         }
         return handled
+    }
+
+    /**
+     * Counts the line breaks between the caret and the edge of the text in [direction], which is
+     * the number of line steps that can still move the caret without leaving the field.
+     */
+    private fun countLineBreaksAhead(
+        inputConnection: InputConnection,
+        direction: CursorMoveDirection
+    ): Int {
+        val extractedText = try {
+            inputConnection.getExtractedText(ExtractedTextRequest(), 0)
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to read text for line navigation", e)
+            null
+        } ?: return 0
+        val text = extractedText.text ?: return 0
+        val cursor = (if (extractedText.selectionEnd >= 0) extractedText.selectionEnd else 0)
+            .coerceIn(0, text.length)
+        val range = if (direction == CursorMoveDirection.UP) {
+            0 until cursor
+        } else {
+            cursor until text.length
+        }
+        return range.count { index ->
+            when (text[index]) {
+                '\n', '\r', '\u2028', '\u2029', '\u0085' -> true
+                else -> false
+            }
+        }
     }
 
     /**

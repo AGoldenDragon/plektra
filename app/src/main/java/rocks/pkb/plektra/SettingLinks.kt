@@ -117,6 +117,7 @@ object SettingLinkIds {
     const val TRACKPAD_CURSOR_INVERT_HORIZONTAL = "trackpad.cursor_invert_horizontal"
     const val TRACKPAD_CURSOR_INVERT_VERTICAL = "trackpad.cursor_invert_vertical"
     const val TRACKPAD_CURSOR_WORD_MODIFIER = "trackpad.cursor_word_modifier"
+    const val TRACKPAD_CURSOR_KEEP_FOCUS = "trackpad.cursor_keep_focus"
     const val TRACKPAD_CURSOR_SELECTION_MODIFIER = "trackpad.cursor_selection_modifier"
     const val TRACKPAD_DEBUG = "trackpad.debug"
 
@@ -815,6 +816,12 @@ object SettingLinkRegistry {
             SettingLinkIds.TRACKPAD_CURSOR_SELECTION_MODIFIER,
             R.string.trackpad_cursor_selection_modifier_title,
             R.string.trackpad_cursor_selection_modifier_description,
+            destination = SettingsDestination.Advanced
+        ),
+        entry(
+            SettingLinkIds.TRACKPAD_CURSOR_KEEP_FOCUS,
+            R.string.trackpad_cursor_keep_focus_title,
+            R.string.trackpad_cursor_keep_focus_description,
             destination = SettingsDestination.Advanced
         ),
         entry(

@@ -871,6 +871,9 @@ private fun TrackpadCursorNavigationSettings() {
     var invertVertical by remember {
         mutableStateOf(SettingsManager.getTrackpadCursorInvertVertical(context))
     }
+    var keepFocus by remember {
+        mutableStateOf(SettingsManager.getTrackpadCursorKeepFocus(context))
+    }
     var wordModifier by remember { mutableStateOf(SettingsManager.getTrackpadCursorWordModifier(context)) }
     var selectionModifier by remember {
         mutableStateOf(SettingsManager.getTrackpadCursorSelectionModifier(context))
@@ -994,6 +997,17 @@ private fun TrackpadCursorNavigationSettings() {
             onCheckedChange = { value ->
                 invertVertical = value
                 SettingsManager.setTrackpadCursorInvertVertical(context, value)
+            }
+        )
+        TrackpadSettingSwitchRow(
+            title = stringResource(R.string.trackpad_cursor_keep_focus_title),
+            description = stringResource(R.string.trackpad_cursor_keep_focus_description),
+            linkId = SettingLinkIds.TRACKPAD_CURSOR_KEEP_FOCUS,
+            checked = keepFocus,
+            enabled = enabled,
+            onCheckedChange = { value ->
+                keepFocus = value
+                SettingsManager.setTrackpadCursorKeepFocus(context, value)
             }
         )
         TrackpadSettingSwitchRow(

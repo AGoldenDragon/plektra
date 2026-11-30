@@ -1659,6 +1659,8 @@ Each key can be configured as Keycode, Action, Native Ctrl, or None. Use overrid
     <string name="trackpad_cursor_word_modifier_description">Hold Ctrl while navigating to move by whole words.</string>
     <string name="trackpad_cursor_selection_modifier_title">Shift selects</string>
     <string name="trackpad_cursor_selection_modifier_description">Hold Shift while navigating to extend the selection.</string>
+    <string name="trackpad_cursor_keep_focus_title">Stay in the text field</string>
+    <string name="trackpad_cursor_keep_focus_description">Stop line movement at the first and last line, so an up or down swipe cannot hand the arrow key to another control such as a send button.</string>
 
     <!-- Trackpad Gesture Tutorial -->
     <string name="trackpad_tutorial_title">Trackpad Gesture Suggestions</string>

@@ -178,6 +178,7 @@ object SettingsManager {
     private const val KEY_TRACKPAD_CURSOR_INVERT_VERTICAL = "trackpad_cursor_invert_vertical"
     private const val KEY_TRACKPAD_CURSOR_WORD_MODIFIER = "trackpad_cursor_word_modifier"
     private const val KEY_TRACKPAD_CURSOR_SELECTION_MODIFIER = "trackpad_cursor_selection_modifier"
+    private const val KEY_TRACKPAD_CURSOR_KEEP_FOCUS = "trackpad_cursor_keep_focus" // Keep line movement inside the text field
     private const val KEY_SHIFT_BACKSPACE_DELETE = "shift_backspace_delete" // Shift + Backspace performs forward delete
     private const val KEY_ALT_BACKSPACE_DELETE = "alt_backspace_delete" // Alt + Backspace performs forward delete
     private const val KEY_BACKSPACE_AT_START_DELETE = "backspace_at_start_delete" // Backspace at line start performs forward delete
@@ -465,6 +466,7 @@ object SettingsManager {
     private const val DEFAULT_TRACKPAD_CURSOR_INVERT = false
     private const val DEFAULT_TRACKPAD_CURSOR_WORD_MODIFIER = true
     private const val DEFAULT_TRACKPAD_CURSOR_SELECTION_MODIFIER = true
+    private const val DEFAULT_TRACKPAD_CURSOR_KEEP_FOCUS = true
     private val TRACKPAD_CURSOR_ACTIVATION_VALUES = setOf(
         TRACKPAD_CURSOR_ACTIVATION_ALWAYS,
         TRACKPAD_CURSOR_ACTIVATION_MODIFIER
@@ -5904,6 +5906,19 @@ object SettingsManager {
     fun setTrackpadCursorSelectionModifier(context: Context, enabled: Boolean) {
         getPreferences(context).edit()
             .putBoolean(KEY_TRACKPAD_CURSOR_SELECTION_MODIFIER, enabled)
+            .commit()
+    }
+
+    fun getTrackpadCursorKeepFocus(context: Context): Boolean {
+        return getPreferences(context).getBoolean(
+            KEY_TRACKPAD_CURSOR_KEEP_FOCUS,
+            DEFAULT_TRACKPAD_CURSOR_KEEP_FOCUS
+        )
+    }
+
+    fun setTrackpadCursorKeepFocus(context: Context, enabled: Boolean) {
+        getPreferences(context).edit()
+            .putBoolean(KEY_TRACKPAD_CURSOR_KEEP_FOCUS, enabled)
             .commit()
     }
 

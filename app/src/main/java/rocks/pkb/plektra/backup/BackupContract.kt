@@ -394,6 +394,7 @@ internal object BackupPreferenceContract {
             "trackpad_cursor_invert_vertical" to PreferenceValueType.BOOLEAN,
             "trackpad_cursor_word_modifier" to PreferenceValueType.BOOLEAN,
             "trackpad_cursor_selection_modifier" to PreferenceValueType.BOOLEAN,
+            "trackpad_cursor_keep_focus" to PreferenceValueType.BOOLEAN,
             "slim_mode_override" to PreferenceValueType.STRING,
             "software_keyboard_mode" to PreferenceValueType.STRING,
             "physical_keyboard_profile_override" to PreferenceValueType.STRING,
