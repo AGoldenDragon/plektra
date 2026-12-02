@@ -293,8 +293,11 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     
     // Current package name
     private var currentPackageName: String? = null
-    /** Per-app "never show the bar"; vetoes every IME surface while hardware input keeps working. */
-    private var keyboardBarHiddenInEditor = false
+    /**
+     * Global hardware-only mode or per-app "never show the bar": vetoes every Plektra surface,
+     * including the caret badge, while hardware input keeps working. See [refreshPlektraSurfaceBlock].
+     */
+    private var plektraSurfacesBlocked = false
     
     // Constants
     private val DOUBLE_TAP_THRESHOLD = 500L
@@ -380,6 +383,17 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     private val accidentalKeyPressFilter = AccidentalKeyPressFilter()
     private val physicalKeyResolver = PhysicalKeyResolver()
     private val clicksPowerButtonEventMapper = ClicksPowerButtonEventMapper()
+    private val imeCaptionBarController = ImeCaptionBarController()
+
+    /**
+     * Android's latest request for Plektra's own IME switcher (API 36+). It lives as long as the
+     * service: Android may send it before the window is shown and does not repeat it per show.
+     */
+    internal var imeSwitcherRequested = false
+        private set
+    /** Set once onCreate has built the controllers a status update needs. */
+    private var serviceCreated = false
+    private var imeCaptionBarRetryDecor: View? = null
     private var dispatchingClicksAccessibilityKeyEvent = false
     private var replayingProtectedNumberKey = false
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -460,7 +474,25 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         // Exact Typing: the raw-mode choice also covers WebAPKs (matched via their host browser).
         val isRawModeApp = SettingsManager.isRawModeApp(this, info?.packageName)
         inputContextState = InputContextState.fromEditorInfo(info, isRawModeApp)
-        keyboardBarHiddenInEditor = SettingsManager.isKeyboardBarHiddenInApp(this, info?.packageName)
+        plektraSurfacesBlocked = SettingsManager.arePlektraSurfacesBlocked(this, info?.packageName)
+    }
+
+    /**
+     * Re-reads the surface veto for the current editor after a settings change. A newly blocked
+     * editor also loses every open picker, invisible expansion candidate and keypad decision;
+     * the caller refreshes the bar and the visibility controller, which closes the window.
+     */
+    private fun refreshPlektraSurfaceBlock() {
+        plektraSurfacesBlocked = SettingsManager.arePlektraSurfacesBlocked(this, currentInputEditorInfo?.packageName)
+        // Closes an open clipboard or emoji picker page and drops invisible candidates.
+        symLayoutController.currentSymPage()
+        if (plektraSurfacesBlocked) {
+            if (::textExpansionController.isInitialized) textExpansionController.clear()
+            // Back to the hardware surface: no open keypad decision or field-scoped keypad.
+            hardwareKeypadAutoOpen.settle()
+            endTemporaryKeypad()
+        }
+        if (::smoothCaretOverlayController.isInitialized) refreshSmoothCaretExperiment()
     }
 
     private fun markSelectionUpdateSkipAfterCommit() {
@@ -595,6 +627,10 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 clicksConnectionChanged = didClicksConnectionChange,
                 clicksDisconnected = didClicksDisconnect
             )
+            // Device defaults for the caption bar and the panel contour may follow the connected
+            // input devices; re-evaluate them. Stored choices win either way.
+            applyImeCaptionBarVisibility()
+            candidatesBarController.onInputDevicesChanged()
         }
         pendingInputDeviceModeRefresh = refresh
         uiHandler.postDelayed(refresh, 120L)
@@ -1033,6 +1069,10 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         return SuggestionSettings(
             textReplacementsEnabled = SettingsManager.getAutoCorrectEnabled(this),
             suggestionsEnabled = suggestionsEnabled,
+            personalizationEnabled = SettingsManager.getSuggestionsPersonalizationEnabled(this) &&
+                !inputContextState.shouldDisablePersonalizedLearning,
+            starterWordsEnabled = SettingsManager.getSuggestionStarterWordsEnabled(this),
+            showAddWordButton = SettingsManager.getSuggestionsAddWordButtonEnabled(this),
             accentMatching = SettingsManager.getAccentMatchingEnabled(this),
             autoReplaceOnSpaceEnter = SettingsManager.getAutoReplaceOnSpaceEnter(this),
             maxAutoReplaceDistance = SettingsManager.getMaxAutoReplaceDistance(this),
@@ -1531,7 +1571,11 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     }
 
     private fun handleSuggestionsUpdated(suggestions: List<SuggestionResult>) {
-        val safeSuggestions = if (inputContextState.shouldDisableSuggestions) emptyList() else suggestions
+        val safeSuggestions = when {
+            inputContextState.shouldDisableSuggestions -> emptyList()
+            !getSuggestionSettings().personalizationEnabled -> suggestions.filter { it.isNeutral }
+            else -> suggestions
+        }
         latestSuggestionResults = safeSuggestions
         DebugCaptureStore.recordSuggestionsUpdated(safeSuggestions)
         scheduleStatusBarTextUpdate()
@@ -2048,7 +2092,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                     )
                 ).map { config ->
                     // A hidden bar must not keep invisible candidates that Space/Tab/Enter accept.
-                    if (keyboardBarHiddenInEditor) config.copy(presentation = ExpansionPresentation.OFF) else config
+                    if (plektraSurfacesBlocked) config.copy(presentation = ExpansionPresentation.OFF) else config
                 }
             },
             showSuggestionBar = { labels, onSelected ->
@@ -2377,7 +2421,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             }
         }
         symLayoutController = SymLayoutController(this, prefs, alternateCharacterManager) {
-            !keyboardBarHiddenInEditor
+            !plektraSurfacesBlocked
         }
         // The emoji pages read the emoji categories synchronously: load them ahead.
         expansionAssetScope.launch {
@@ -2416,7 +2460,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 SettingsManager.getShowKeyboardBarOnLauncher(this) ||
                     !LauncherEditorPolicy.isNiagaraHomeEditor(currentInputEditorInfo)
             },
-            isSurfaceBlocked = { keyboardBarHiddenInEditor },
+            isSurfaceBlocked = { plektraSurfacesBlocked },
             isNavModeLatched = { ctrlLatchFromNavMode },
             currentInputConnection = { currentInputConnection },
             isInputViewShown = { isInputViewShown },
@@ -2531,6 +2575,11 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 Handler(Looper.getMainLooper()).post {
                     updateStatusBarText()
                 }
+            } else if (key == SettingsManager.KEY_HIDE_IME_CAPTION_BAR) {
+                applyImeCaptionBarVisibility()
+            } else if (key == SettingsManager.KEY_IME_SWITCHER_IN_BAR) {
+                invalidateRenderedStatusSnapshot()
+                updateStatusBarText()
             } else if (key == "physical_keyboard_profile_override") {
                 Log.d(TAG, "Physical keyboard profile override changed, reloading Device SYM and Alt modifier mappings...")
                 physicalKeyboardProfileOverride = SettingsManager.getPhysicalKeyboardProfileOverride(this)
@@ -2682,22 +2731,36 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 Handler(Looper.getMainLooper()).post {
                     updateStatusBarText()
                 }
-            } else if (key == SettingsManager.KEY_KEYBOARD_BAR_HIDDEN_APPS) {
+            } else if (
+                key == SettingsManager.KEY_KEYBOARD_BAR_HIDDEN_APPS || key == SettingsManager.KEY_HARDWARE_ONLY_MODE
+            ) {
                 Handler(Looper.getMainLooper()).post {
-                    keyboardBarHiddenInEditor = SettingsManager.isKeyboardBarHiddenInApp(
-                        this, currentInputEditorInfo?.packageName
-                    )
-                    // Closes an open clipboard or emoji picker page and drops invisible candidates.
-                    symLayoutController.currentSymPage()
-                    if (keyboardBarHiddenInEditor) {
-                        if (::textExpansionController.isInitialized) textExpansionController.clear()
-                        // Back to the hardware surface: no open keypad decision or field-scoped keypad.
-                        hardwareKeypadAutoOpen.settle()
-                        endTemporaryKeypad()
+                    refreshPlektraSurfaceBlock()
+                    invalidateRenderedStatusSnapshot()
+                    updateStatusBarText()
+                    keyboardVisibilityController.onKeyboardBarConfigurationChanged()
+                }
+            } else if (
+                key == null ||
+                key == SettingsManager.KEY_SUGGESTIONS_PERSONALIZATION_ENABLED ||
+                key == SettingsManager.KEY_SUGGESTION_STARTER_WORDS_ENABLED ||
+                key == SettingsManager.KEY_SUGGESTIONS_ADD_WORD_BUTTON_ENABLED
+            ) {
+                val applySuggestionSettingsChange = {
+                    if (::suggestionController.isInitialized) {
+                        suggestionController.onSettingsChanged(currentInputConnection)
                     }
                     invalidateRenderedStatusSnapshot()
                     updateStatusBarText()
                     keyboardVisibilityController.onKeyboardBarConfigurationChanged()
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    applySuggestionSettingsChange()
+                } else {
+                    if (::suggestionController.isInitialized && !getSuggestionSettings().personalizationEnabled) {
+                        suggestionController.invalidatePersonalizedSuggestionsImmediately()
+                    }
+                    Handler(Looper.getMainLooper()).post(applySuggestionSettingsChange)
                 }
             } else if (SettingsManager.isModifierIndicatorPreferenceKey(key) ||
                 key == "suggestions_enabled" || key == "suggestions_bold" || key == "status_bar_variations_visible" ||
@@ -2808,6 +2871,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         } else {
             Log.d(TRACKPAD_DEBUG_TAG, "onCreate: Initial Shizuku detector start skipped")
         }
+        serviceCreated = true
     }
 
     private fun handleSoftwareKeyboardTextInput(
@@ -3119,6 +3183,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     }
     
     override fun onDestroy() {
+        serviceCreated = false
         disableSmoothCaretExperiment()
         if (::smoothCaretOverlayController.isInitialized) smoothCaretOverlayController.release()
         caretBadgeController.destroy()
@@ -3211,6 +3276,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         SettingsManager.initializeNavModeMappingsFile(this)
         clearAltOnSpaceEnabled = SettingsManager.getClearAltOnSpace(this)
         physicalKeyboardProfileOverride = SettingsManager.getPhysicalKeyboardProfileOverride(this)
+        applyImeCaptionBarVisibility()
         updateModifierTapLatchSettings()
         typingSoundPlayer.reload()
         alternateCharacterManager.reloadSymMappings()
@@ -3233,7 +3299,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         trackpadGestureDetector.stop()
         trackpadGestureDetector = buildTrackpadGestureDetector()
         if (shouldStartShizukuTrackpadDetector()) trackpadGestureDetector.start()
-        keyboardBarHiddenInEditor = SettingsManager.isKeyboardBarHiddenInApp(this, currentInputEditorInfo?.packageName)
+        refreshPlektraSurfaceBlock()
         if (isInputViewActive) suggestionController.readInitialContext(currentInputConnection)
         invalidateRenderedStatusSnapshot()
         updateStatusBarText()
@@ -3400,6 +3466,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
 
     private fun refreshSmoothCaretExperiment() {
         val shouldEnable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !plektraSurfacesBlocked &&
             SettingsManager.getExperimentalSmoothCaret(this) &&
             ::smoothCaretOverlayController.isInitialized &&
             smoothCaretOverlayController.canShow() &&
@@ -3423,7 +3490,10 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             currentInputConnection?.setImeConsumesInput(false)
         }
         smoothCaretEditorHidden = false
-        if (::smoothCaretOverlayController.isInitialized) smoothCaretOverlayController.hide()
+        if (::smoothCaretOverlayController.isInitialized) {
+            if (plektraSurfacesBlocked) smoothCaretOverlayController.release()
+            else smoothCaretOverlayController.hide()
+        }
         syncCursorAnchorMonitoring()
     }
 
@@ -3633,7 +3703,15 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         
         val modifierSnapshot = modifierStateController.snapshot()
         val state = inputContextState
-        val addWordCandidate = if (state.shouldDisableSuggestions || isSpeechRecognitionActive) null else suggestionController.pendingAddWord()
+        val addWordCandidate = if (
+            state.shouldDisableSuggestions ||
+            isSpeechRecognitionActive ||
+            !SettingsManager.getSuggestionsAddWordButtonEnabled(this)
+        ) {
+            null
+        } else {
+            suggestionController.pendingAddWord()
+        }
         val suggestionsEnabled = SettingsManager.isExperimentalSuggestionsEnabled(this) && rocks.pkb.plektra.KeyboardBarConfiguration.read(this)
             .presentation(SettingsManager.getSlimModeActive(this)).suggestions
         val suggestionsStart = ImePerfLogger.mark()
@@ -3687,6 +3765,12 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             keypadAccessAvailable = state.isEditable &&
                 effectiveSoftwareKeyboardMode != SettingsManager.SoftwareKeyboardMode.FORCE_VIRTUAL &&
                 SoftwareKeypadPolicy.autoKeypadFor(state.inputType) != SoftwareKeypad.FULL,
+            // Android's request stays as sent; the policy decides what the surfaces show.
+            imeSwitcherShown = ImeSwitcherPolicy.showOnSurfaces(
+                androidRequested = imeSwitcherRequested,
+                preferInBar = SettingsManager.getImeSwitcherInBar(this),
+                surfacesBlocked = plektraSurfacesBlocked
+            ),
             // Legacy flag for backward compatibility
             shouldDisableSmartFeatures = shouldDisableSmartFeatures
         )
@@ -3694,7 +3778,9 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         // Show the armed modifier beside the text cursor
         // Never in restricted fields (passwords and the like): the badge would reveal the Shift state of
         // what is being typed to anything that can see the screen.
+        // A surface veto also covers the badge: it is Plektra UI drawn over the app.
         val caretBadgeAllowed = SettingsManager.getCaretModifierBadgeEnabled(this) &&
+            !plektraSurfacesBlocked &&
             !inputContextState.shouldDisableSuggestions &&
             caretBadgeController.canDrawOverlays()
         caretBadgeController.onSnapshot(snapshot, caretBadgeAllowed)
@@ -4241,9 +4327,53 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     
     override fun onWindowShown() {
         super.onWindowShown()
+        applyImeCaptionBarVisibility()
         keyboardVisibilityController.onImeWindowVisibilityChanged(shown = true)
         updateStatusBarText()
         attachTrackpadDecorViewMotionHook("onWindowShown")
+    }
+
+    /**
+     * API 36+: while Plektra hides the IME caption bar, Android hands its IME switcher button to
+     * the IME. [ImeSwitcherPolicy] then shows it on every surface Plektra shows; a surface the
+     * per-app or global hardware-only setting blocks stays hidden. Older versions never call this; it calls no newer API.
+     */
+    override fun onCustomImeSwitcherButtonRequestedVisible(visible: Boolean) {
+        if (imeSwitcherRequested == visible) return
+        imeSwitcherRequested = visible
+        // Android may call this before onCreate; the first status update then reads the request.
+        if (!serviceCreated) return
+        invalidateRenderedStatusSnapshot()
+        updateStatusBarText()
+    }
+
+    /**
+     * Applies the caption bar choice to the IME window. The current caption bar state is known
+     * only once the decor is attached; before that the choice is applied again on attach.
+     */
+    private fun applyImeCaptionBarVisibility() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val imeWindow = window?.window ?: return
+        val decor = imeWindow.peekDecorView()
+        val captionBarVisible = ImeCaptionBarController.captionBarVisible(decor)
+        val waiting = imeCaptionBarController.update(
+            imeWindow.insetsController,
+            SettingsManager.getHideImeCaptionBar(this),
+            captionBarVisible
+        )
+        // Without a decor, onWindowShown applies the choice again.
+        if (waiting && decor != null && !decor.isAttachedToWindow && imeCaptionBarRetryDecor !== decor) {
+            imeCaptionBarRetryDecor = decor
+            decor.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    v.removeOnAttachStateChangeListener(this)
+                    if (imeCaptionBarRetryDecor === v) imeCaptionBarRetryDecor = null
+                    applyImeCaptionBarVisibility()
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            })
+        }
     }
 
     private fun shouldStartShizukuTrackpadDetector(): Boolean {
@@ -4863,12 +4993,10 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         )
     }
 
-    private fun remapHardwareEvent(keyCode: Int, event: KeyEvent?): ClicksPowerButtonEventMapper.Result {
-        val remapped = DeviceSpecific.remapHardwareKeyEvent(
-            keyCode,
-            event,
-            physicalKeyboardProfileOverride
-        )
+    private fun remapClicksPowerEvent(
+        remapped: DeviceSpecific.RemappedHardwareEvent,
+        event: KeyEvent?
+    ): ClicksPowerButtonEventMapper.Result {
         val isClicksPowerKeyboard = !dispatchingClicksAccessibilityKeyEvent &&
             (event
                 ?.takeIf { it.deviceId >= 0 }
@@ -5016,7 +5144,8 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 configuration = accidentalInput.configuration
             )?.let { return true }
         }
-        val remapped = remapHardwareEvent(keyCode_, event_)
+        val profileEvent = DeviceSpecific.remapHardwareKeyEvent(keyCode_, event_, physicalKeyboardProfileOverride)
+        val remapped = remapClicksPowerEvent(profileEvent, event_)
         if (remapped.consume) return true
         val keyCode = remapped.keyCode
         val event = remapped.event
@@ -5044,7 +5173,13 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     }
 
     override fun onKeyDown(keyCode_: Int, event_: KeyEvent?): Boolean {
+        val profileEvent = DeviceSpecific.remapHardwareKeyEvent(keyCode_, event_, physicalKeyboardProfileOverride)
+        if (!replayingProtectedNumberKey) {
+            KeyboardEventTracker.notifyHardwareEdge(event_, fromIme = true, displayKeyCode = profileEvent.keyCode)
+        }
+
         rememberTypingKey(keyCode_)
+
         if (liveSpeechEditor != null && (event_?.unicodeChar?.let { it != 0 } == true ||
             keyCode_ in listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN))) {
@@ -5070,7 +5205,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
                 return true
             }
         }
-        val remapped = remapHardwareEvent(keyCode_, event_)
+        val remapped = remapClicksPowerEvent(profileEvent, event_)
         if (remapped.consume) {
             remapped.directAction?.let { ClicksButtonDirectActionExecutor.execute(this, it) }
             return true
@@ -5902,6 +6037,10 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
     }
 
     override fun onKeyUp(keyCode_: Int, event_: KeyEvent?): Boolean {
+        val profileEvent = DeviceSpecific.remapHardwareKeyEvent(keyCode_, event_, physicalKeyboardProfileOverride)
+        if (!replayingProtectedNumberKey) {
+            KeyboardEventTracker.notifyHardwareEdge(event_, fromIme = true, displayKeyCode = profileEvent.keyCode)
+        }
         if (!replayingProtectedNumberKey) {
             when (val result = accidentalKeyPressFilter.onKeyUp(keyCode_, event_)) {
                 is AccidentalKeyPressFilter.KeyUpResult.Suppressed -> {
@@ -5922,7 +6061,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             }
         }
         if (consumedLanguageSwitchKeys.remove(keyCode_)) return true
-        val remapped = remapHardwareEvent(keyCode_, event_)
+        val remapped = remapClicksPowerEvent(profileEvent, event_)
         if (remapped.consume) return true
         val keyCode = remapped.keyCode
         val event = remapped.event
@@ -5950,7 +6089,10 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             )
             return true
         }
-        if (consumedSymEditKeys.remove(keyCode_)) return true
+        if (consumedSymEditKeys.remove(keyCode_)) {
+            notifyDebugKeyEvent(keyCode, event, "KEY_UP", origin = "ime_service")
+            return true
+        }
 
         // Check if we have an editable field at the start (same logic as onKeyDown)
         val info = currentInputEditorInfo
@@ -6718,7 +6860,11 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
         variationInteractedDuringHold = true
 
         // Allow gesture only when suggestions bar should be visible/usable
-        val addWordCandidate = suggestionController.pendingAddWord()
+        val addWordCandidate = if (SettingsManager.getSuggestionsAddWordButtonEnabled(this)) {
+            suggestionController.pendingAddWord()
+        } else {
+            null
+        }
         val addWordGestureEnabled = SettingsManager.getTrackpadGestureAddWordEnabled(this)
         val canAddWordByGesture = TrackpadAddWordGesturePolicy.canAddWordByGesture(
             third = third,
@@ -6788,80 +6934,23 @@ class PhysicalKeyboardInputMethodService : InputMethodService(), ClicksAccessibi
             // Provide visual feedback on the suggestions bar, matching variation press color
             candidatesBarController.flashSuggestionSlot(suggestionIndex)
 
-            val forceLeadingCapital = AutoCapitalizeHelper.shouldAutoCapitalizeAtCursor(
-                context = this,
-                inputConnection = ic,
-                shouldDisableAutoCapitalize = shouldDisableAutoCapitalize
-            ) && SettingsManager.getAutoCapitalizeFirstLetter(this)
-
             Log.d(TAG, "Accepting suggestion '$suggestion' from third=$third (index=$suggestionIndex)")
 
-            // Use the same logic as SuggestionButtonHandler
-            val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-            val after = ic.getTextAfterCursor(64, 0)?.toString().orEmpty()
-            fun isBoundaryChar(ch: Char, prev: Char?, next: Char?): Boolean {
-                return rocks.pkb.plektra.core.Punctuation.isWordBoundary(ch, prev, next)
-            }
-
-            // Find start of word in 'before'
-            var start = before.length
-            while (start > 0) {
-                val ch = before[start - 1]
-                val prev = before.getOrNull(start - 2)
-                val next = before.getOrNull(start)
-                if (!isBoundaryChar(ch, prev, next)) {
-                    start--
-                    continue
-                }
-                break
-            }
-
-            // Find end of word in 'after'
-            var end = 0
-            while (end < after.length) {
-                val ch = after[end]
-                val prev = if (end == 0) before.lastOrNull() else after[end - 1]
-                val next = after.getOrNull(end + 1)
-                if (!isBoundaryChar(ch, prev, next)) {
-                    end++
-                    continue
-                }
-                break
-            }
-
-            val wordBeforeCursor = before.substring(start)
-            val wordAfterCursor = after.substring(0, end)
-            val currentWord = wordBeforeCursor + wordAfterCursor
-
-            val deleteBefore = wordBeforeCursor.length
-            val deleteAfter = wordAfterCursor.length
-            val replacement = rocks.pkb.plektra.core.suggestions.CasingHelper.applyCasing(
-                suggestion, currentWord, forceLeadingCapital
+            val committed = rocks.pkb.plektra.inputmethod.suggestions.SuggestionButtonHandler.commitSuggestion(
+                context = this,
+                inputConnection = ic,
+                suggestion = suggestion,
+                shouldDisableAutoCapitalize = shouldDisableAutoCapitalize
             )
-            val shouldAppendSpace = !replacement.endsWith("'")
-
-            ic.deleteSurroundingText(deleteBefore, deleteAfter)
-            val textToCommit = if (shouldAppendSpace) "$replacement " else replacement
-            ic.commitText(textToCommit, 1)
-            if (shiftOneShot) {
+            if (committed && shiftOneShot) {
                 modifierStateController.consumeShiftOneShot()
-            }
-            DebugCaptureStore.recordAutoCorrectionCommit(
-                before = currentWord,
-                after = replacement,
-                trigger = DebugCaptureStore.AutoCorrectionTrigger.SUGGESTION_TAP,
-                source = "UNKNOWN"
-            )
-
-            if (shouldAppendSpace) {
-                rocks.pkb.plektra.core.AutoSpaceTracker.markAutoSpace()
             }
 
             // CRITICAL FIX: Reset tracker after accepting suggestion to prevent duplicate letters
             // The cursor debounce can cause tracker to be out of sync when user types quickly after accepting
             suggestionController.onContextReset()
             NotificationHelper.triggerHapticFeedback(this)
-            Log.d(TAG, "Suggestion '$suggestion' inserted successfully")
+            Log.d(TAG, "Suggestion '$suggestion' inserted successfully (committed=$committed)")
         }
     }
 
